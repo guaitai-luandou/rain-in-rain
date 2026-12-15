@@ -1,0 +1,33 @@
+name: unzip
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  unzip:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eux
+          gh release download upload-tmp --pattern '*.zip' --dir /tmp/dl
+          ls -lh /tmp/dl
+          mkdir -p /tmp/extract
+          unzip -o /tmp/dl/*.zip -d /tmp/extract
+          find /tmp/extract -maxdepth 2 | head -n 100
+          SRC=/tmp/extract
+          if [ ! -f "$SRC/index.html" ]; then
+            SRC=$(find /tmp/extract -name index.html -printf '%h\n' | head -n 1)
+          fi
+          echo "SRC=$SRC"
+          test -f "$SRC/index.html"
+          rsync -a --exclude 'check' --exclude '__MACOSX' --exclude '.DS_Store' --exclude '*.zip' --exclude '.github' "$SRC"/ ./
+          rm -rf check __MACOSX
+          ls -la
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git status --short
+          git commit -m "Add Rain in Rain web game files"
+          git push
