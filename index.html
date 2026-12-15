@@ -118,18 +118,42 @@ function broadcast(){
  let u=new SpeechSynthesisUtterance(text);u.lang=lang;u.rate=.94;u.volume=.68;speechSynthesis.speak(u)}}
 let previousSong=0,needsTap=false,audioSeq=0;
 track.setAttribute('playsinline','true');
+const fading=new Set();
+function cancelFade(a){if(a&&a._fadeTimer){clearInterval(a._fadeTimer);a._fadeTimer=null}}
+function fadeTo(a,to,dur,done){
+ cancelFade(a);const from=a.volume,start=performance.now();
+ if(dur<=0||from===to){a.volume=to;if(done)done();return}
+ a._fadeTimer=setInterval(()=>{const p=Math.min(1,(performance.now()-start)/dur),e=p*p*(3-2*p);a.volume=from+(to-from)*e;if(p>=1){cancelFade(a);if(done)done()}},50)
+}
+function rampMaster(to,dur){
+ if(!master||!ac)return;const g=master.gain,now=ac.currentTime;
+ g.cancelScheduledValues(now);g.setValueAtTime(g.value,now);g.linearRampToValueAtTime(to,now+dur/1000)
+}
+function bindEnded(deck){
+ deck.onended=()=>{if(deck!==track)return;if(playingSong>=5){changeSong(0);return}if(playingSong===4)changeSong(room==='river'||room==='credits'?3:memory()?1:0)}
+}
+bindEnded(track);
 function playAudio(){
- const seq=++audioSeq;
+ const seq=++audioSeq,deck=track;
  if(!playingSong)return;
- track.play().then(()=>{if(seq===audioSeq)needsTap=false}).catch(()=>{if(seq===audioSeq){needsTap=true;notify('轻点画面继续播放音乐')}})
+ deck.play().then(()=>{if(seq!==audioSeq)return;needsTap=false;if(deck._fadeDur&&deck.volume<deck._target)fadeTo(deck,deck._target,deck._fadeDur)}).catch(()=>{if(seq===audioSeq){needsTap=true;notify('轻点画面继续播放音乐')}})
 }
 function changeSong(n){
- audioSeq++;needsTap=false;track.pause();playingSong=n;
- if(master)master.gain.value=muted||n===6?0:.65;
+ audioSeq++;needsTap=false;
+ // 只有读信段《没有了》(6) 本身淡入淡出：切入时它3秒渐入、切出时它3秒渐出；
+ // 其他歌曲恢复原样直接切换（上一首直接停、下一首直接以目标音量播）
+ const fadeIn=n===6,fadeOut=playingSong===6,rainFade=fadeIn||fadeOut,old=track;
+ if(old.src){
+  if(fadeOut){fading.add(old);fadeTo(old,0,3000,()=>{old.pause();fading.delete(old)})}
+  else{cancelFade(old);old.pause()}
+ }
+ playingSong=n;
+ if(rainFade)rampMaster(muted||n===6?0:.65,3000);
+ else if(master&&ac){const g=master.gain,now=ac.currentTime;g.cancelScheduledValues(now);g.setValueAtTime(muted?0:.65,now)}
  if(n===6)window.speechSynthesis?.cancel();
- if(n){track.src=songs[n-1];track.volume=n===6 ? .28:.66;track.loop=n<4;track.muted=muted;playAudio()}
+ const deck=new Audio;deck.setAttribute('playsinline','true');deck._target=n===6?.28:.66;deck._fadeDur=fadeIn?3000:0;bindEnded(deck);track=deck;
+ if(n){deck.src=songs[n-1];deck.volume=fadeIn?0:deck._target;deck.loop=n<4;deck.muted=muted;playAudio()}
 }
-track.onended=()=>{if(playingSong>=5){changeSong(0);return}if(playingSong===4)changeSong(room==='river'||room==='credits'?3:memory()?1:0)};
 function wakeAudio(){if(ac?.state==='suspended')ac.resume();if(playingSong&&(needsTap||track.paused)&&!document.hidden)playAudio()}
 for(let e of ['pointerup','keydown'])window.addEventListener(e,wakeAudio,true);
 
@@ -971,7 +995,7 @@ $('chapters').onclick=()=>modal('章节选择','试读沿用预设选择，只�
  if(!i)begin();else begin({room:id,x:[0,144,365,710,140,165,260,240,280][i],flags:f})
 }]));
 $('new').onclick=()=>begin();$('resume').onclick=()=>begin(read());$('act').onclick=$('hint').onclick=act;
-$('pause').onclick=()=>modal('旅程暂停',(preview?'章节试读中，不保存主线进度。':'进度保存在当前浏览器。')+'\n左右键或 A / D 行走，Shift 奔跑，F 或空格互动。\n也可以直接点地面或菱形标记。',[[muted?'打开声音':'静音',()=>{muted=!muted;if(master)master.gain.value=muted||playingSong===6?0:.65;track.muted=muted;if(muted)window.speechSynthesis?.cancel();closeBook()}],[preview?'返回标题':'保存并返回标题',()=>{save();title()}]]);
+$('pause').onclick=()=>modal('旅程暂停',(preview?'章节试读中，不保存主线进度。':'进度保存在当前浏览器。')+'\n左右键或 A / D 行走，Shift 奔跑，F 或空格互动。\n也可以直接点地面或菱形标记。',[[muted?'打开声音':'静音',()=>{muted=!muted;if(master)master.gain.value=muted||playingSong===6?0:.65;track.muted=muted;fading.forEach(a=>a.muted=muted);if(muted)window.speechSynthesis?.cancel();closeBook()}],[preview?'返回标题':'保存并返回标题',()=>{save();title()}]]);
 $('mapBtn').onclick=airportMap;$('journal').onclick=journal;
 const earlyJournal=()=>modal('旅途手记　／　LC 517',['主线　'+(flags.found?'去二楼 17 号窗拆信':'去夜航咖啡领取餐券'),'第三把伞　·　'+clue(),flags.returned&&'◆ 已交还行李牌','1F　到达厅  ─  航班屏  ─  夜航咖啡  ─  电梯\n2F　电梯  ─  望远镜  ─  长椅  ─  17 号窗',flags.found?'◆  从护照夹里掉出的旧信':'◇  护照夹里似乎夹着什么',flags.paper&&'◆  '+flags.paper+'　'+(flags.seal||'')+(flags.letter?' · 已封缄':''),flags.tag&&'◆  行李牌上两个人的姓，写得一大一小。',flags.ticket&&'◆  半张票根，另一半在谁那里？'].filter(Boolean).join('\n\n'));
 $('radio').onclick=()=>modal('随身听　／　夜航电台','第四章借耳机时播放《呜》，第六章读信时播放《没有了》，首次给画署名时切换到《奇怪我怎么就这样了》。进入终章自动切至《雨中雨》尾段，登机后继续播放。\n当前　'+(playingSong===7?'奇怪我怎么就这样了':playingSong===6?'没有了 · 00:12 原声':playingSong===5?'雨中雨 · 终章':playingSong===2?'雨中雨 · 全曲':playingSong===4?'呜 · 全曲':playingSong===3?'沿江 · 原创配乐':playingSong?'录音 0'+playingSong:'环境配乐'),[0,1,2,4,6,7,5].map((n)=>[n===7?'奇怪我怎么就这样了':n===6?'没有了 · 00:12 原声':n===5?'雨中雨 · 终章':n===2?'雨中雨 · 全曲':n===4?'呜 · 全曲':n?'录音 0'+n:'环境声',()=>{changeSong(n);closeBook()}]));
@@ -1015,7 +1039,7 @@ document.addEventListener('click',e=>{
 },true);
 
 window.addEventListener('pagehide',save);
-document.addEventListener('visibilitychange',()=>{if(document.hidden){save();track.pause();ac?.suspend();freeze()}else{ac?.resume();if(playingSong)playAudio()}});
+document.addEventListener('visibilitychange',()=>{if(document.hidden){save();cancelFade(track);track.pause();fading.forEach(a=>{cancelFade(a);a.pause()});fading.clear();ac?.suspend();freeze()}else{ac?.resume();if(playingSong)playAudio()}});
 let prev=0,lastNear=null;
 function loop(ms){
  let dt=Math.min(.067,(ms-prev)*.001);prev=ms;if(filmState){requestAnimationFrame(loop);return}t+=dt;flash=Math.max(0,flash-dt*2.3);
